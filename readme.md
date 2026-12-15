@@ -125,6 +125,16 @@ The cron can lag a checkin by up to 15 minutes. Foursquare can also POST each ch
 
 Push never moves the starting point, so the cron still backstops every checkin. Leave the secret empty and `/push` answers 404.
 
+### Backfill
+
+Scan the last n days and add an event for every checkin that has none. It only adds, never removes or edits:
+
+```sh
+bun run backfill 30
+```
+
+Add `--dry` to only list what it would add. `DRY_RUN` in `.env.local` does not apply to this script. Events made by other tools (like the old IFTTT applet) have different ids, so a window reaching into that period adds those checkins again in the new format.
+
 ### Adjust Features
 
 - event length: `EVENT_MINUTES` in `wrangler.jsonc`
