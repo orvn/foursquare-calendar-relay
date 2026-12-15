@@ -1,14 +1,16 @@
 #!/usr/bin/env bun
 // Find and backfill missing checkins over n days
-// `bun run backfill n` (backfills the last n days)
+// `bun run backfill n` (backfills the last n days, add --dry for dry run)
 
 import { fetchCheckins } from '../src/foursquare.js'
 import { accessToken, insertEvent } from '../src/google.js'
 import { toEvent } from '../src/event.js'
 
-const days = Number(process.argv[2])
+const args = process.argv.slice(2)
+const dry = args.includes('--dry')
+const days = Number(args.find(arg => arg !== '--dry'))
 if (!days) {
-  console.error('usage: bun scripts/backfill.js <days>')
+  console.error('usage: bun scripts/backfill.js <days> [--dry]')
   process.exit(1)
 }
 
@@ -73,7 +75,7 @@ for (const checkin of checkins) {
     row(dim('·'), at, dim(name))
     continue
   }
-  if (env.DRY_RUN) {
+  if (dry) {
     row(cyan('~'), at, `${cyan(name)} ${dim('would add')}`)
     added++
     continue
@@ -97,7 +99,8 @@ if (orphans.length) {
   for (const event of orphans) row(yellow('?'), event.start.dateTime ?? `${event.start.date}T00:00`, yellow(event.summary ?? '(untitled)'))
 }
 
-const summary = [`${bold(checkins.length)} found`, `${green(added)} ${env.DRY_RUN ? 'would add' : 'added'}`, `${yellow(orphans.length)} on calendar only`]
+const summary = [`${bold(checkins.length)} found`, `${green(added)} ${dry ? 'would add' : 'added'}`, `${yellow(orphans.length)} on calendar only`]
 if (failed) summary.push(`${red(failed)} failed`)
-console.log(`\n${summary.join(dim('  ·  '))}\n`)
+console.log(`\n${summary.map(line => `- ${line}`).join('\n')}\n`)
+if (dry && added) console.log(dim('dry run, nothing written, run without --dry to add them\n'))
 if (failed) process.exit(1)

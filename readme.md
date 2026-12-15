@@ -133,7 +133,7 @@ Scan the last n days and add an event for every checkin that has none. It only a
 bun run backfill 30
 ```
 
-With `DRY_RUN=1` in `.env.local` it lists what it would add instead. Events made by other tools (like the old IFTTT applet) have different ids, so a window reaching into that period adds those checkins again in the new format.
+Add `--dry` to only list what it would add. `DRY_RUN` in `.env.local` does not apply to this script. Events made by other tools (like the old IFTTT applet) have different ids, so a window reaching into that period adds those checkins again in the new format.
 
 ### Adjust Features
 
