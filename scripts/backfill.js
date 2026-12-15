@@ -15,6 +15,16 @@ if (!days) {
 const env = process.env
 const since = Math.floor(Date.now() / 1000) - days * 86400
 
+const color = env.FORCE_COLOR || (process.stdout.isTTY && !env.NO_COLOR)
+const paint = code => text => color ? `\x1b[${code}m${text}\x1b[0m` : text
+const bold = paint(1), dim = paint(2), red = paint(31), green = paint(32), yellow = paint(33), cyan = paint(36)
+const pad = n => String(n).padStart(2, '0')
+const when = date => {
+  const d = new Date(date)
+  return `${d.toLocaleString('en-US', { month: 'short' })} ${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const row = (mark, date, text) => console.log(`  ${mark} ${dim(when(date))}  ${text}`)
+
 // paginate because foursquare returns max 250
 async function allCheckins(after) {
   const seen = new Map()
@@ -27,33 +37,67 @@ async function allCheckins(after) {
   }
 }
 
-// ids of every event in window
-async function eventIds(token) {
-  const ids = new Set()
+// every event in window, keyed by id
+async function calendarEvents(token) {
+  const events = new Map()
   let pageToken
   do {
-    const params = new URLSearchParams({ timeMin: new Date(since * 1000).toISOString(), singleEvents: true, maxResults: 2500, fields: 'items/id,nextPageToken' })
+    const params = new URLSearchParams({ timeMin: new Date(since * 1000).toISOString(), timeMax: new Date().toISOString(), singleEvents: true, orderBy: 'startTime', maxResults: 2500, fields: 'items(id,summary,start),nextPageToken' })
     if (pageToken) params.set('pageToken', pageToken)
     const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(env.GOOGLE_CALENDAR_ID)}/events?${params}`, { headers: { authorization: `Bearer ${token}` } })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(`google list ${res.status}: ${body.error?.message ?? 'no json body'}`)
-    for (const event of body.items) ids.add(event.id)
+    for (const event of body.items) events.set(event.id, event)
     pageToken = body.nextPageToken
   } while (pageToken)
-  return ids
+  return events
 }
 
 const [checkins, token] = await Promise.all([allCheckins(since), accessToken(env)])
-const synced = await eventIds(token)
-const missing = checkins.filter(checkin => checkin.venue && !synced.has(checkin.id))
-console.log(`${checkins.length} checkins in the last ${days} days, ${missing.length} not on the calendar`)
+const synced = await calendarEvents(token)
+const ids = new Set(checkins.map(checkin => checkin.id))
+const orphans = [...synced.values()].filter(event => !ids.has(event.id))
 
-for (const checkin of missing) {
-  const event = toEvent(checkin, env.EVENT_MINUTES ?? 30)
-  if (env.DRY_RUN) {
-    console.log('dry run', event.summary, event.start.dateTime)
+console.log(`\n${bold(`${checkins.length} checkins found in the last ${days} days`)}`)
+
+let added = 0
+let failed = 0
+for (const checkin of checkins) {
+  const at = checkin.createdAt * 1000
+  const name = checkin.venue?.name
+  if (!name) {
+    row(dim('-'), at, dim('no venue, skipped'))
     continue
   }
-  const result = await insertEvent(env, token, event)
-  console.log(result, event.summary, event.start.dateTime)
+  if (synced.has(checkin.id)) {
+    row(dim('·'), at, dim(name))
+    continue
+  }
+  if (env.DRY_RUN) {
+    row(cyan('~'), at, `${cyan(name)} ${dim('would add')}`)
+    added++
+    continue
+  }
+  try {
+    const result = await insertEvent(env, token, toEvent(checkin, env.EVENT_MINUTES ?? 30))
+    if (result === 'added') {
+      row(green('+'), at, green(name))
+      added++
+    } else {
+      row(dim('·'), at, dim(`${name} already existed`))
+    }
+  } catch (err) {
+    row(red('x'), at, `${red(name)} ${dim(err.message)}`)
+    failed++
+  }
 }
+
+if (orphans.length) {
+  console.log(`\n${bold(`${orphans.length} on the calendar with no matching checkin`)}`)
+  for (const event of orphans) row(yellow('?'), event.start.dateTime ?? `${event.start.date}T00:00`, yellow(event.summary ?? '(untitled)'))
+}
+
+const summary = [`${bold(checkins.length)} found`, `${green(added)} ${env.DRY_RUN ? 'would add' : 'added'}`, `${yellow(orphans.length)} on calendar only`]
+if (failed) summary.push(`${red(failed)} failed`)
+console.log(`\n${summary.join(dim('  ·  '))}\n`)
+if (failed) process.exit(1)
